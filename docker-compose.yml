@@ -31,33 +31,12 @@ services:
       - db
 
     labels:
-      # Define o nome do serviço para o Traefik
       - traefik.enable=true
-      # Define the port inside of the docker service to be used by Traefik
       - traefik.http.services.app.loadbalancer.server.port=80
-      # Make Traefik use this domain in HTTP
-      - traefik.http.routers.app-http.entrypoints=web
-      - traefik.http.routers.app-http.rule=Host(`13.185.86.6`)
-      # Use the traefik public network
       - traefik.docker.network=traefik-public
-
-      #--------------HTTPS----------------
-      # Make Traefik use this domain in HTTPS
-      - traefik.http.routers.app-https.entrypoints=websecure
-      - traefik.http.routers.app-https.rule=Host(`13.185.86.6`)
-      - traefik.http.routers.app-https.tls=true
-      # Use the certificate resolver "le" for Let's Encrypt
-      - traefik.http.routers.app-https.tls.certresolver=le
-      # Redireciona o domínio público para HTTPS, preservando as rotas por IP.
-      - traefik.http.routers.app-domain-http.entrypoints=web
-      - traefik.http.routers.app-domain-http.rule=Host(`api.krakensssg.com`)
-      - traefik.http.routers.app-domain-http.middlewares=app-https-redirect
-      - traefik.http.middlewares.app-https-redirect.redirectscheme.scheme=https
-      - traefik.http.middlewares.app-https-redirect.redirectscheme.permanent=true
       - traefik.http.routers.app-domain-https.entrypoints=websecure
       - traefik.http.routers.app-domain-https.rule=Host(`api.krakensssg.com`)
       - traefik.http.routers.app-domain-https.tls.certresolver=le
-      #------------------------------------
 
     networks:
       # Use the public network created to be shared between Traefik and
