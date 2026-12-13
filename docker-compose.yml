@@ -48,11 +48,15 @@ services:
       - traefik.http.routers.app-https.tls=true
       # Use the certificate resolver "le" for Let's Encrypt
       - traefik.http.routers.app-https.tls.certresolver=le
-      # https redirection middleware to redirect HTTP to HTTPS (creation of a middleware, not used yet)
-      #- traefik.http.middlewares.app-https-redirect.redirectscheme.scheme=https
-      #- traefik.http.middlewares.app-https-redirect.redirectscheme.permanent=true
-      # Use the middleware to redirect HTTP to HTTPS (now using the middleware)
-      #- traefik.http.routers.app-http.middlewares=app-https-redirect
+      # Redireciona o domínio público para HTTPS, preservando as rotas por IP.
+      - traefik.http.routers.app-domain-http.entrypoints=web
+      - traefik.http.routers.app-domain-http.rule=Host(`api.krakensssg.com`)
+      - traefik.http.routers.app-domain-http.middlewares=app-https-redirect
+      - traefik.http.middlewares.app-https-redirect.redirectscheme.scheme=https
+      - traefik.http.middlewares.app-https-redirect.redirectscheme.permanent=true
+      - traefik.http.routers.app-domain-https.entrypoints=websecure
+      - traefik.http.routers.app-domain-https.rule=Host(`api.krakensssg.com`)
+      - traefik.http.routers.app-domain-https.tls.certresolver=le
       #------------------------------------
 
     networks:
