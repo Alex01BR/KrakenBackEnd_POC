@@ -24,8 +24,4 @@ def get_db():
 
 # Função para criar as tabelas
 def create_tables():
-    try:
-        Base.metadata.create_all(bind=engine)
-        print("Tabelas criadas com sucesso!")
-    except Exception as e:
-        print(f"Erro ao criar tabelas: {e}")
+    Base.metadata.create_all(bind=engine)

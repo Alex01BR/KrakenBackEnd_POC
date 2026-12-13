@@ -24,6 +24,7 @@ services:
 
     # Variáveis de ambiente para conectar ao PostgreSQL
     environment:
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-kraken-c807b}
       - DATABASE_URL=postgresql://postgres:postgres@db:5432/kraken_db
 
     # Depende do banco de dados

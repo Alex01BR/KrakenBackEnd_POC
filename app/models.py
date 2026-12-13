@@ -45,6 +45,13 @@ class Device(Base):
         return f"<Device(id={self.id}, user_name='{self.user_name}', alert_days={self.alert_days}, token='{self.push_token[:20]}...')>"
 
 
+class DeviceIdentity(Base):
+    __tablename__ = "device_identities"
+
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True)
+    firebase_uid = Column(String(128), nullable=False)
+
+
 class PantryItem(Base):
     """
     Item armazenado na despensa/pantry associado a um Device (ou usuário futuramente)

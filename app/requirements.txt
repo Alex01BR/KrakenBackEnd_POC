@@ -1,8 +1,10 @@
-fastapi
+fastapi>=0.115,<1
 uvicorn
 sqlalchemy
-pydantic
+pydantic>=2.10,<3
 python-multipart
 psycopg2-binary
 requests
 apscheduler
+google-auth>=2.38,<3
+cachecontrol>=0.14,<1

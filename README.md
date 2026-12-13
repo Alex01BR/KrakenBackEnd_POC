@@ -1,66 +1,34 @@
 # Kraken API - Backend
 
-API simples para gerenciamento de usuários com FastAPI, PostgreSQL, Docker e Traefik.
+API do noWaste com FastAPI, PostgreSQL, Docker e Traefik.
 
-## Funcionalidades
+## Autenticação e sincronização
 
-- **POST /users/** - Criar novos usuários
-- **GET /users/** - Listar todos os usuários
-- **GET /users/{id}** - Buscar usuário por ID
-- **GET /health** - Verificar status da API
+Em produção a API atende em `https://api.krakensssg.com`. O backend usa
+`FIREBASE_PROJECT_ID` para verificar os tokens do Firebase Authentication.
 
-## Estrutura do Usuário
+- `GET /health` informa se o processo da API está respondendo.
+- `GET /users/me` retorna o identificador da sessão Firebase.
+- `POST /sync` sincroniza a lista completa para o dispositivo da conta.
 
-Cada usuário pode ter:
-- **nome** (obrigatório)
-- **senha** (obrigatório - armazenada criptografada)
-- **idade** (opcional)
-- **email** (opcional)
+O app deve restaurar a sessão Firebase ao iniciar. Na primeira utilização pode
+criar uma conta anônima. Envie o ID token em
+`Authorization: Bearer <token>` em `/users/me` e `/sync`.
+O corpo de `/sync` continua usando `items`, `pushToken`, `userName` e
+`alertDays`. O `pushToken` é o destino das notificações.
 
-## Como usar
+Sem token válido, a API responde `401`. Um dispositivo já registrado sem
+identidade verificada ou associado a outra conta retorna `409`.
+Os dados legados requerem migração com verificação de titularidade.
 
-### 1. Subir a aplicação
+## Como subir a aplicação
 
 ```bash
-# Criar a rede do Traefik (se não existir)
 docker network create traefik-public
-
-# Subir o Traefik
-docker-compose -f docker-compose.traefik.yml up -d
-
-# Subir a aplicação
-docker-compose up -d
+docker compose -f docker-compose.traefik.yml -f docker-compose.yml up -d --build
 ```
 
-### 2. Testar a API
-
-#### Criar um usuário (POST)
-```bash
-curl -X POST "http://13.221.236.143/users/" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "João",
-    "password": "123456",
-    "age": 25,
-    "email": "joao@email.com"
-  }'
-```
-
-#### Listar usuários (GET)
-```bash
-curl "http://13.221.236.143/users/"
-```
-
-#### Buscar usuário por ID (GET)
-```bash
-curl "http://13.221.236.143/users/1"
-```
-
-### 3. Documentação automática
-
-Acesse a documentação interativa da API:
-- **Swagger UI**: http://13.221.236.143/docs
-- **ReDoc**: http://13.221.236.143/redoc
+A documentação interativa está em [Swagger UI](https://api.krakensssg.com/docs).
 
 ## Estrutura do Projeto
 

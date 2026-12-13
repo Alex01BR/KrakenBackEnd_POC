@@ -12,6 +12,7 @@ import logging
 import json
 from sqlalchemy import text
 from sqlalchemy import and_
+from sqlalchemy.dialects.postgresql import insert
 
 def hash_password(password: str) -> str:
     """
@@ -66,51 +67,40 @@ def verify_password(password: str, password_hash: str) -> bool:
     return hash_password(password) == password_hash
 
 
-def get_or_create_device(db: Session, push_token: str, user_name: str = None, alert_days: float = None):
-    """Retorna o Device com esse push_token, criando se necessário. 
-    Atualiza user_name e alert_days APENAS se fornecidos (não sobrescreve com padrões).
-    """
-    device = db.query(models.Device).filter(models.Device.push_token == push_token).first()
-    if device:
-        # Atualiza APENAS se foram fornecidos (não None)
-        if user_name is not None:
-            device.user_name = user_name
-        alert_changed = False
-        old_alert = device.alert_days
-        if alert_days is not None:
-            # Only mark as changed if different
-            try:
-                if float(device.alert_days) != float(alert_days):
-                    alert_changed = True
-            except Exception:
-                alert_changed = True
-            device.alert_days = alert_days
-        db.add(device)
-        db.commit()
-        db.refresh(device)
+class DeviceOwnershipError(Exception):
+    pass
 
-        # Notify scheduler via Postgres NOTIFY so it can reschedule immediately
-        if alert_changed:
-            try:
-                payload = json.dumps({"device_id": device.id, "alert_days": device.alert_days})
-                # Use pg_notify via SELECT to ensure it works over SQLAlchemy
-                db.execute(text("SELECT pg_notify('device_changes', :payload)"), {"payload": payload})
-                db.commit()
-                logging.getLogger('crud').info(f"[CRUD SYNC] Notified device_changes for device {device.id} (alert_days={device.alert_days})")
-            except Exception:
-                logging.getLogger('crud').exception("Failed to send NOTIFY for device_changes")
 
-        return device
+def get_or_create_device(
+    db: Session, push_token: str, firebase_uid: str, user_name: str = None, alert_days: float = None
+):
+    new_device_id = db.execute(
+        insert(models.Device)
+        .values(push_token=push_token)
+        .on_conflict_do_nothing(index_elements=[models.Device.push_token])
+        .returning(models.Device.id)
+    ).scalar_one_or_none()
 
-    # Ao criar novo device, usar padrões se não fornecidos
-    device = models.Device(
-        push_token=push_token, 
-        user_name=user_name,
-        alert_days=alert_days if alert_days is not None else 7  # Padrão: 7 dias para novo device
+    device = (
+        db.query(models.Device)
+        .filter(models.Device.push_token == push_token)
+        .with_for_update()
+        .one()
     )
-    db.add(device)
-    db.commit()
-    db.refresh(device)
+    if new_device_id is not None:
+        db.add(models.DeviceIdentity(device_id=device.id, firebase_uid=firebase_uid))
+    else:
+        owner = db.get(models.DeviceIdentity, device.id)
+        if owner is None or owner.firebase_uid != firebase_uid:
+            # Os dispositivos antigos exigem uma migração de identidade verificada.
+            raise DeviceOwnershipError
+
+    if user_name is not None:
+        device.user_name = user_name
+    if alert_days is not None and device.alert_days != alert_days:
+        device.alert_days = alert_days
+        payload = json.dumps({"device_id": device.id, "alert_days": alert_days})
+        db.execute(text("SELECT pg_notify('device_changes', :payload)"), {"payload": payload})
     return device
 
 
@@ -154,7 +144,10 @@ def upsert_pantry_item(db: Session, device: models.Device, item: schemas.Item):
     return new_item
 
 
-def save_items_for_device(db: Session, push_token: str, items: list, user_name: str = None, alert_days: float = None):
+def save_items_for_device(
+    db: Session, push_token: str, items: list, firebase_uid: str,
+    user_name: str = None, alert_days: float = None
+):
     """Sincroniza a lista completa enviada pelo dispositivo.
 
     Estratégia elegante e atômica:
@@ -167,10 +160,9 @@ def save_items_for_device(db: Session, push_token: str, items: list, user_name: 
 
     Retorna: (device, saved_count, deleted_count, deleted_ids)
     """
-    import logging
     logger = logging.getLogger("crud")
 
-    device = get_or_create_device(db, push_token, user_name=user_name, alert_days=alert_days)
+    device = get_or_create_device(db, push_token, firebase_uid, user_name=user_name, alert_days=alert_days)
 
     # Carrega itens existentes do DB para este device
     db_items = db.query(models.PantryItem).filter(models.PantryItem.device_id == device.id).all()
@@ -190,10 +182,6 @@ def save_items_for_device(db: Session, push_token: str, items: list, user_name: 
             ext_id = it.id
         incoming_map[ext_id] = it
 
-    logger.info(f"[CRUD SYNC] Device {device.id} - ANTES DA SINCRONIZAÇÃO:")
-    logger.info(f"[CRUD SYNC]   - IDs no DB: {sorted(existing_map.keys())}")
-    logger.info(f"[CRUD SYNC]   - IDs recebidos do app: {sorted(incoming_map.keys())}")
-
     saved = 0
     created = 0
     updated = 0
@@ -209,7 +197,6 @@ def save_items_for_device(db: Session, push_token: str, items: list, user_name: 
             obj.expiration_date = incoming.expirationDate if incoming.expirationDate else None
             db.add(obj)
             updated += 1
-            logger.info(f"[CRUD SYNC]   - ✏️ ATUALIZADO: ID {ext_id} ({incoming.name})")
         else:
             new_item = models.PantryItem(
                 external_id=ext_id,
@@ -222,17 +209,12 @@ def save_items_for_device(db: Session, push_token: str, items: list, user_name: 
             )
             db.add(new_item)
             created += 1
-            logger.info(f"[CRUD SYNC]   - ✅ CRIADO: ID {ext_id} ({incoming.name})")
         saved += 1
 
     # IDs a deletar: existentes no DB mas que não vieram no payload
     existing_ids = set(existing_map.keys())
     incoming_ids = set(incoming_map.keys())
     to_delete = existing_ids - incoming_ids
-
-    logger.info(f"[CRUD SYNC]   - IDs que estavam no DB: {sorted(existing_ids)}")
-    logger.info(f"[CRUD SYNC]   - IDs que vieram no payload: {sorted(incoming_ids)}")
-    logger.info(f"[CRUD SYNC]   - IDs a DELETAR (no DB mas não no payload): {sorted(to_delete)}")
 
     deleted_ids = []
     deleted_count = 0
@@ -244,7 +226,6 @@ def save_items_for_device(db: Session, push_token: str, items: list, user_name: 
         ).all()
         deleted_ids = [int(o.external_id) if hasattr(o.external_id, '__int__') else o.external_id for o in objs_to_delete]
         for o in objs_to_delete:
-            logger.info(f"[CRUD SYNC]   - ❌ DELETADO: ID {o.external_id} ({o.name})")
             db.delete(o)
         deleted_count = len(objs_to_delete)
 
@@ -252,7 +233,6 @@ def save_items_for_device(db: Session, push_token: str, items: list, user_name: 
     db.commit()
 
     logger.info(f"[CRUD SYNC] RESULTADO FINAL: created={created}, updated={updated}, deleted={deleted_count}")
-    logger.info(f"[CRUD SYNC] Device {device.id} - IDs mantidos: {sorted(incoming_ids)}")
 
     return device, saved, deleted_count, deleted_ids
 

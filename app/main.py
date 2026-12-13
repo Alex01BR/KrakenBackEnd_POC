@@ -5,8 +5,8 @@ API simples para gerenciar usuários com POST e GET
 
 from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from typing import List
 from pydantic import ValidationError
 
 # Importa nossos módulos
@@ -14,6 +14,7 @@ import crud
 import models
 import schemas
 from database import get_db, create_tables
+from firebase_identity import require_firebase_uid
 
 from datetime import datetime
 import notifications
@@ -84,46 +85,10 @@ def read_main():
     """
     return {"message": "Hello, World of Fast API with Traefik!"}
 
-@app.post("/users/", response_model=schemas.UserResponse)
-def create_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
-    """
-    POST - Criar um novo usuário
-    
-    Recebe: nome, senha, idade (opcional), email (opcional)
-    Retorna: dados do usuário criado (sem a senha)
-    """
-    # Verifica se já existe um usuário com esse nome
-    existing_user = crud.get_user_by_name(db, name=user.name)
-    if existing_user:
-        raise HTTPException(
-            status_code=400, 
-            detail="Já existe um usuário com este nome"
-        )
-    
-    # Cria o usuário
-    return crud.create_user(db=db, user=user)
+@app.get("/users/me")
+def get_current_user(firebase_uid: str = Depends(require_firebase_uid)):
+    return {"id": firebase_uid}
 
-@app.get("/users/", response_model=List[schemas.UserResponse])
-def get_users(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
-    """
-    GET - Listar todos os usuários
-    
-    Parâmetros opcionais:
-    - skip: quantos usuários pular (para paginação)
-    - limit: quantos usuários retornar (máximo)
-    """
-    users = crud.get_users(db, skip=skip, limit=limit)
-    return users
-
-@app.get("/users/{user_id}", response_model=schemas.UserResponse)
-def get_user(user_id: int, db: Session = Depends(get_db)):
-    """
-    GET - Buscar um usuário específico pelo ID
-    """
-    user = crud.get_user_by_id(db, user_id=user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="Usuário não encontrado")
-    return user
 
 @app.get("/health")
 def health_check():
@@ -224,48 +189,32 @@ def register_device_job(device_id: int, alert_days: float, user_name: str = None
         logger.error(f"❌ [JOB REGISTRY] Erro ao registrar job para device {device_id}: {e}", exc_info=True)
 
 @app.post("/sync", response_model=schemas.SyncResponse)
-def sync_items(payload: schemas.SyncRequest, db: Session = Depends(get_db)):
-
-    logger.info(f"📥 [SYNC] Recebido sync | Token: {payload.pushToken[:20]} | alertDays={payload.alertDays}")
-
-    # 1️⃣ Pega o valor ANTES de alterar
-    existing_device = db.query(models.Device).filter(
-        models.Device.push_token == payload.pushToken
-    ).first()
-
-    old_alert_days = existing_device.alert_days if existing_device else None
-
+def sync_items(
+    payload: schemas.SyncRequest,
+    firebase_uid: str = Depends(require_firebase_uid),
+    db: Session = Depends(get_db),
+):
     try:
-        # 2️⃣ Salva itens E atualiza alert_days se vier no payload
-        device, saved, deleted_count, deleted_ids = crud.save_items_for_device(
+        _, saved, deleted_count, deleted_ids = crud.save_items_for_device(
             db,
             payload.pushToken,
             payload.items,
+            firebase_uid,
             user_name=payload.userName,
-            alert_days=payload.alertDays
+            alert_days=payload.alertDays,
         )
+    except crud.DeviceOwnershipError as exc:
+        db.rollback()
+        raise HTTPException(409, "Dispositivo indisponível para esta conta") from exc
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("Falha no banco durante a sincronização (%s)", type(exc).__name__)
+        raise HTTPException(503, "Sincronização temporariamente indisponível") from exc
 
-        new_alert_days = device.alert_days
-
-        logger.info(f"🔎 old={old_alert_days} | new={new_alert_days} | payload={payload.alertDays}")
-
-        # 3️⃣ Scheduler foi separado para outro processo/container. Ele irá ler o banco
-        # e reagendar jobs conforme necessário. Aqui apenas registramos que houve
-        # uma mudança de alert_days, caso o scheduler precise reagir (ele fará uma
-        # reconciliação no próximo ciclo).
-        if payload.alertDays is not None and old_alert_days != new_alert_days:
-            logger.info(f"🔁 alertDays mudou: {old_alert_days} → {new_alert_days} — scheduler externo detectará e reagendará")
-        else:
-            logger.info("⏸️ alertDays não mudou — nada a fazer no scheduler externo")
-
-        return {
-            "ok": True,
-            "message": "Items sincronizados com sucesso",
-            "saved_count": saved,
-            "deleted_count": deleted_count,
-            "deleted_ids": deleted_ids
-        }
-    except Exception as e:
-        logger.error(f"❌ [SYNC] Erro ao salvar items: {e}", exc_info=True)
-        return {"ok": False, "message": str(e)}
-
+    return {
+        "ok": True,
+        "message": "Items sincronizados com sucesso",
+        "saved_count": saved,
+        "deleted_count": deleted_count,
+        "deleted_ids": deleted_ids,
+    }

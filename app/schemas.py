@@ -3,7 +3,7 @@ Modelos de dados para a API
 Define como os dados entram e saem da API
 """
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
 from typing import Optional
 from typing import List
@@ -27,9 +27,7 @@ class UserResponse(BaseModel):
     email: Optional[str]
     created_at: datetime
     
-    class Config:
-        from_attributes = True  # Permite trabalhar com objetos do banco
-        orm_mode = True  # Pydantic v1 (imagem python3.8)
+    model_config = ConfigDict(from_attributes=True)
 
 
 class Item(BaseModel):
@@ -42,8 +40,8 @@ class Item(BaseModel):
 
 
 class SyncRequest(BaseModel):
-    items: List[Item]
-    pushToken: str
+    items: List[Item] = Field(max_length=1000)
+    pushToken: str = Field(min_length=1, max_length=512)
     userName: Optional[str] = None  # Nome do usuário (opcional)
     alertDays: Optional[float] = None  # Dias de alerta (opcional; suporta frações para minutos)
 
