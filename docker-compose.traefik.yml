@@ -2,7 +2,7 @@ services:
 
   traefik:
     #Use the lastest version of Traefik
-    image: traefik:v2.3
+    image: traefik:v2.11
     #Listen on port 80, default HTTP port necessary to redirect to HTTPS
     ports:
       - "80:80" # HTTP

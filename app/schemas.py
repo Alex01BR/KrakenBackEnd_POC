@@ -29,6 +29,7 @@ class UserResponse(BaseModel):
     
     class Config:
         from_attributes = True  # Permite trabalhar com objetos do banco
+        orm_mode = True  # Pydantic v1 (imagem python3.8)
 
 
 class Item(BaseModel):
